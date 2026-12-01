@@ -24,14 +24,16 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Image-Tags und Labels bestimmen
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/sharpboxai
+          # Ohne gesetzte Variable (z. B. bei PR-Builds) wird ein lokaler Name genutzt,
+          # damit der reine Test-Build trotzdem durchläuft.
+          images: ${{ vars.DOCKERHUB_USERNAME || 'local' }}/sharpboxai
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}

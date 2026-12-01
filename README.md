@@ -171,12 +171,14 @@ Notes:
 
 `.github/workflows/docker-publish.yml` builds a multi-arch image (`linux/amd64` + `linux/arm64`) and pushes it to Docker Hub as `<dockerhub-user>/sharpboxai`.
 
-Two repository secrets are required (*Settings → Secrets and variables → Actions*):
+Configure one repository variable and one secret (*Settings → Secrets and variables → Actions*):
 
-| Secret | Value |
-|---|---|
-| `DOCKERHUB_USERNAME` | Your Docker Hub username |
-| `DOCKERHUB_TOKEN` | A Docker Hub **access token** (*Account Settings → Personal access tokens*) with write permission — not your account password |
+| Name | Kind | Value |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | Variable (*Variables* tab) | Your Docker Hub username |
+| `DOCKERHUB_TOKEN` | Secret (*Secrets* tab) | A Docker Hub **access token** (*Account Settings → Personal access tokens*) with write permission — not your account password |
+
+Pull-request builds only build the image and don't push it, so they also pass before these are configured.
 
 When it runs, and what it tags:
 
