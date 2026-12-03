@@ -137,34 +137,49 @@ Put the credentials into a `.env` file next to `compose.yaml` (it is git-ignored
 IMAP_HOST=imap.example.com
 IMAP_USER=user@example.com
 IMAP_PASSWORD=secret
+
+# Optional: use the pre-built image from Docker Hub instead of building on the Pi
+SHARPBOXAI_IMAGE=<dockerhub-user>/sharpboxai:latest
+# Optional: name of the existing n8n Docker network (default: n8n_default)
+N8N_NETWORK=n8n_default
 ```
 
-Then build and start:
+By default `compose.yaml` publishes **no port**. The container joins the existing Docker network of an [n8n](https://n8n.io/) installation, so only n8n can reach the server — at `http://sharpboxai:5100`, e.g. from n8n's *MCP Client Tool* node attached to an *AI Agent*. Find the network name with `docker network ls`; the network must exist before you start the container.
+
+With the pre-built image (no build on the Pi):
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Or build locally:
 
 ```bash
 docker compose up -d --build
 ```
 
-The server is reachable on port 5100 of the Pi, and clients connect the same way as with a bare-metal HTTP server:
+To serve other clients on your home network instead (e.g. Claude Code), uncomment the `ports` entry in `compose.yaml` and connect via:
 
 ```bash
 claude mcp add --transport http imap http://<pi>:5100
 ```
 
+If n8n runs directly on the Pi rather than in Docker, publish the port on loopback only (`127.0.0.1:5100:5100`, also prepared in `compose.yaml`) and point n8n at `http://localhost:5100`.
+
 Without compose it works just as well:
 
 ```bash
 docker build -t sharpboxai .
-docker run -d --name sharpboxai --restart unless-stopped -p 5100:5100 --env-file .env sharpboxai
+docker run -d --name sharpboxai --restart unless-stopped --network n8n_default --env-file .env sharpboxai
 ```
 
-To use the pre-built image from Docker Hub instead of building on the Pi, replace `build: .` in `compose.yaml` with `image: <dockerhub-user>/sharpboxai:latest` and run `docker compose pull && docker compose up -d`.
+The published image is built for `linux/amd64` and `linux/arm64`, so the Pi needs a **64-bit** OS.
 
 Notes:
 
 - Only the **HTTP** transport makes sense in a container. In stdio mode the MCP client starts the server process itself and talks to it over stdin/stdout — that does not fit a long-running container.
 - The container runs as the non-root `app` user and contains no credentials; they are injected as environment variables at run time.
-- `ports: "5100:5100"` publishes the endpoint on every interface of the Pi. Since the MCP endpoint is unauthenticated, keep it inside a trusted network — or bind it to `127.0.0.1:5100:5100` and put a reverse proxy with TLS and authentication in front of it.
+- If you publish the port, `5100:5100` binds every interface of the Pi. Since the MCP endpoint is unauthenticated, keep it inside a trusted network — or bind it to `127.0.0.1:5100:5100` and put a reverse proxy with TLS and authentication in front of it.
 - Building on a Pi 5 takes a few minutes; the restore layer is cached separately, so subsequent code-only rebuilds are much faster.
 
 ### Publishing the image via GitHub Actions

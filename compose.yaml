@@ -1,13 +1,29 @@
 services:
   sharpboxai:
+    # Fertiges Image von Docker Hub nutzen: SHARPBOXAI_IMAGE=<dockerhub-user>/sharpboxai:latest
+    # in .env setzen, dann "docker compose pull && docker compose up -d".
+    # Ohne Variable wird lokal aus dem Dockerfile gebaut.
+    image: ${SHARPBOXAI_IMAGE:-sharpboxai:latest}
     build: .
-    image: sharpboxai:latest
     container_name: sharpboxai
     restart: unless-stopped
-    # Nur im vertrauenswürdigen Heimnetz veröffentlichen - der MCP-Endpunkt ist
-    # unauthentifiziert. Für rein lokalen Zugriff auf "127.0.0.1:5100:5100" ändern.
-    ports:
-      - "5100:5100"
+    # Kein veröffentlichter Port: Der MCP-Endpunkt ist unauthentifiziert und nur
+    # für n8n im gemeinsamen Docker-Netz erreichbar (http://sharpboxai:5100).
+    # Für Clients im Heimnetz (z. B. Claude Code) stattdessen freigeben:
+    # ports:
+    #   - "5100:5100"
+    # Läuft n8n nicht in Docker, sondern direkt auf dem Pi:
+    # ports:
+    #   - "127.0.0.1:5100:5100"
+    networks:
+      - n8n
     # IMAP_HOST / IMAP_USER / IMAP_PASSWORD in .env ablegen (nicht eingecheckt).
     env_file:
       - .env
+
+networks:
+  # Bestehendes Netz der n8n-Installation; Name mit "docker network ls" prüfen
+  # und bei Bedarf über N8N_NETWORK in .env setzen.
+  n8n:
+    external: true
+    name: ${N8N_NETWORK:-n8n_default}
