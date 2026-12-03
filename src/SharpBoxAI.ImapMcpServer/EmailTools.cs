@@ -199,9 +199,9 @@ public sealed class EmailTools
         }
     }
 
-    [McpServerTool, Description("Verschiebt eine E-Mail anhand ihrer UID aus dem Posteingang in einen anderen Ordner. Ordnernamen liefert list_folders.")]
+    [McpServerTool, Description("Verschiebt eine oder mehrere E-Mails anhand ihrer UIDs aus dem Posteingang in einen anderen Ordner. Ordnernamen liefert list_folders. Mehrere Mails in einem einzigen Aufruf übergeben, nicht einzeln.")]
     public async Task<string> MoveEmail(
-        [Description("UID der Mail im Posteingang (aus list_unread_emails)")] uint uid,
+        [Description("UIDs der Mails im Posteingang (aus list_unread_emails/list_read_emails). Mehrere Mails immer gesammelt in EINEM Aufruf übergeben.")] uint[] uids,
         [Description("Vollständiger Name des Zielordners (aus list_folders)")] string targetFolder,
         CancellationToken cancellationToken)
     {
@@ -223,16 +223,16 @@ public sealed class EmailTools
             var inbox = client.Inbox;
             await inbox.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
 
-            var result = await MoveAsync(inbox, new UniqueId(uid), target, cancellationToken);
+            var result = await MoveAsync(inbox, uids, target, cancellationToken);
 
             await client.DisconnectAsync(true, cancellationToken);
             return result;
         }
     }
 
-    [McpServerTool, Description("Verschiebt eine E-Mail anhand ihrer UID aus dem Posteingang in den Papierkorb. Es wird nichts endgültig gelöscht.")]
+    [McpServerTool, Description("Verschiebt eine oder mehrere E-Mails anhand ihrer UIDs aus dem Posteingang in den Papierkorb. Es wird nichts endgültig gelöscht. Mehrere Mails in einem einzigen Aufruf übergeben, nicht einzeln.")]
     public async Task<string> DeleteEmail(
-        [Description("UID der Mail im Posteingang (aus list_unread_emails)")] uint uid,
+        [Description("UIDs der Mails im Posteingang (aus list_unread_emails/list_read_emails). Mehrere Mails immer gesammelt in EINEM Aufruf übergeben.")] uint[] uids,
         CancellationToken cancellationToken)
     {
         var (client, error) = await ConnectAsync(cancellationToken);
@@ -250,23 +250,23 @@ public sealed class EmailTools
             if (trash is null)
             {
                 await client.DisconnectAsync(true, cancellationToken);
-                return "Kein Papierkorb-Ordner gefunden — Mail wurde NICHT gelöscht. "
+                return "Kein Papierkorb-Ordner gefunden — Es wurde NICHTS gelöscht. "
                     + "Bitte mit list_folders prüfen, wie der Papierkorb heißt, und move_email verwenden.";
             }
 
             var inbox = client.Inbox;
             await inbox.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
 
-            var result = await MoveAsync(inbox, new UniqueId(uid), trash, cancellationToken);
+            var result = await MoveAsync(inbox, uids, trash, cancellationToken);
 
             await client.DisconnectAsync(true, cancellationToken);
             return result;
         }
     }
 
-    [McpServerTool, Description("Markiert eine E-Mail als Spam, indem sie anhand ihrer UID aus dem Posteingang in den Spam-/Junk-Ordner verschoben wird.")]
+    [McpServerTool, Description("Markiert eine oder mehrere E-Mails als Spam, indem sie anhand ihrer UIDs aus dem Posteingang in den Spam-/Junk-Ordner verschoben werden. Mehrere Mails in einem einzigen Aufruf übergeben, nicht einzeln.")]
     public async Task<string> MarkAsSpam(
-        [Description("UID der Mail im Posteingang (aus list_unread_emails)")] uint uid,
+        [Description("UIDs der Mails im Posteingang (aus list_unread_emails/list_read_emails). Mehrere Mails immer gesammelt in EINEM Aufruf übergeben.")] uint[] uids,
         CancellationToken cancellationToken)
     {
         var (client, error) = await ConnectAsync(cancellationToken);
@@ -291,7 +291,7 @@ public sealed class EmailTools
             var inbox = client.Inbox;
             await inbox.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
 
-            var result = await MoveAsync(inbox, new UniqueId(uid), junk, cancellationToken);
+            var result = await MoveAsync(inbox, uids, junk, cancellationToken);
 
             await client.DisconnectAsync(true, cancellationToken);
             return result;
@@ -462,20 +462,41 @@ public sealed class EmailTools
     }
 
     /// <summary>
-    /// Verschiebt eine einzelne Mail und liefert eine Text-Rückmeldung mit Betreff,
-    /// damit der Aufrufer prüfen kann, dass die richtige Mail getroffen wurde.
+    /// Verschiebt eine oder mehrere Mails in einem IMAP-Befehl und liefert pro Mail eine
+    /// Text-Rückmeldung mit Betreff, damit der Aufrufer prüfen kann, dass die richtigen
+    /// Mails getroffen wurden. Nicht gefundene UIDs werden gemeldet, aber nicht verschoben.
     /// </summary>
-    private static async Task<string> MoveAsync(IMailFolder source, UniqueId uid, IMailFolder target, CancellationToken cancellationToken)
+    private static async Task<string> MoveAsync(IMailFolder source, uint[] uids, IMailFolder target, CancellationToken cancellationToken)
     {
-        var subject = await DescribeAsync(source, uid, cancellationToken);
-        if (subject is null)
+        if (uids is null || uids.Length == 0)
         {
-            return $"Keine Mail mit UID {uid} im Posteingang gefunden.";
+            return "Keine UIDs angegeben — es wurde nichts verschoben.";
         }
 
-        await source.MoveToAsync(uid, target, cancellationToken);
+        var requested = uids.Distinct().Select(u => new UniqueId(u)).ToList();
+        var summaries = await source.FetchAsync(requested, MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope, cancellationToken);
 
-        return $"Mail \"{subject}\" (UID {uid}) nach \"{target.FullName}\" verschoben.";
+        var found = summaries
+            .Where(s => s.Envelope is not null)
+            .ToDictionary(s => s.UniqueId, s => s.Envelope!.Subject ?? "(kein Betreff)");
+
+        var lines = new List<string>();
+        var toMove = requested.Where(found.ContainsKey).ToList();
+
+        if (toMove.Count > 0)
+        {
+            await source.MoveToAsync(toMove, target, cancellationToken);
+            lines.Add($"{toMove.Count} Mail(s) nach \"{target.FullName}\" verschoben:");
+            lines.AddRange(toMove.Select(uid => $"- UID {uid}: \"{found[uid]}\""));
+        }
+
+        var missing = requested.Where(uid => !found.ContainsKey(uid)).ToList();
+        if (missing.Count > 0)
+        {
+            lines.Add($"Nicht im Posteingang gefunden (nicht verschoben): UID {string.Join(", ", missing)}");
+        }
+
+        return string.Join("\n", lines);
     }
 
     /// <summary>
