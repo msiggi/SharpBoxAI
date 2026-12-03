@@ -127,6 +127,83 @@ On a Raspberry Pi, publish a self-contained build and supply the credentials via
 dotnet publish -c Release -r linux-arm64 --self-contained
 ```
 
+### Run as a Docker container
+
+The repository ships a `Dockerfile` and a `compose.yaml` that run the server in HTTP mode. The base images (`mcr.microsoft.com/dotnet/sdk:10.0` and `aspnet:10.0`) are published for `linux/arm64`, so the image builds and runs natively on a Raspberry Pi 5 — no cross-compilation and no .NET SDK installed on the Pi itself.
+
+Put the credentials into a `.env` file next to `compose.yaml` (it is git-ignored):
+
+```
+IMAP_HOST=imap.example.com
+IMAP_USER=user@example.com
+IMAP_PASSWORD=secret
+
+# Optional: use the pre-built image from Docker Hub instead of building on the Pi
+SHARPBOXAI_IMAGE=<dockerhub-user>/sharpboxai:latest
+# Optional: name of the existing n8n Docker network (default: n8n_default)
+N8N_NETWORK=n8n_default
+```
+
+By default `compose.yaml` publishes **no port**. The container joins the existing Docker network of an [n8n](https://n8n.io/) installation, so only n8n can reach the server — at `http://sharpboxai:5100`, e.g. from n8n's *MCP Client Tool* node attached to an *AI Agent*. Find the network name with `docker network ls`; the network must exist before you start the container.
+
+With the pre-built image (no build on the Pi):
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Or build locally:
+
+```bash
+docker compose up -d --build
+```
+
+To serve other clients on your home network instead (e.g. Claude Code), uncomment the `ports` entry in `compose.yaml` and connect via:
+
+```bash
+claude mcp add --transport http imap http://<pi>:5100
+```
+
+If n8n runs directly on the Pi rather than in Docker, publish the port on loopback only (`127.0.0.1:5100:5100`, also prepared in `compose.yaml`) and point n8n at `http://localhost:5100`.
+
+Without compose it works just as well:
+
+```bash
+docker build -t sharpboxai .
+docker run -d --name sharpboxai --restart unless-stopped --network n8n_default --env-file .env sharpboxai
+```
+
+The published image is built for `linux/amd64` and `linux/arm64`, so the Pi needs a **64-bit** OS.
+
+Notes:
+
+- Only the **HTTP** transport makes sense in a container. In stdio mode the MCP client starts the server process itself and talks to it over stdin/stdout — that does not fit a long-running container.
+- The container runs as the non-root `app` user and contains no credentials; they are injected as environment variables at run time.
+- If you publish the port, `5100:5100` binds every interface of the Pi. Since the MCP endpoint is unauthenticated, keep it inside a trusted network — or bind it to `127.0.0.1:5100:5100` and put a reverse proxy with TLS and authentication in front of it.
+- Building on a Pi 5 takes a few minutes; the restore layer is cached separately, so subsequent code-only rebuilds are much faster.
+
+### Publishing the image via GitHub Actions
+
+`.github/workflows/docker-publish.yml` builds a multi-arch image (`linux/amd64` + `linux/arm64`) and pushes it to Docker Hub as `<dockerhub-user>/sharpboxai`.
+
+Configure one repository variable and one secret (*Settings → Secrets and variables → Actions*):
+
+| Name | Kind | Value |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | Variable (*Variables* tab) | Your Docker Hub username |
+| `DOCKERHUB_TOKEN` | Secret (*Secrets* tab) | A Docker Hub **access token** (*Account Settings → Personal access tokens*) with write permission — not your account password |
+
+Pull-request builds only build the image and don't push it, so they also pass before these are configured.
+
+When it runs, and what it tags:
+
+- **Push to `master`** → `latest` and `sha-<short-commit>`
+- **Tag `v1.2.3`** → `1.2.3`, `1.2` and `sha-<short-commit>`
+- **Pull request** → builds both architectures as a check, but does not push and does not log in
+- **Manually** via *Run workflow* (`workflow_dispatch`)
+
+The arm64 image is cross-compiled by the SDK (`dotnet publish -a`) rather than emulated under QEMU, so the build stage always runs natively on the amd64 runner and stays fast. Layer caching uses the GitHub Actions cache.
+
 ### Test client
 
 The included test client starts the server, lists the available tools, and automatically calls the **read-only** tools (`list_unread_emails`, `list_read_emails`, `list_folders`, `get_email`). Tools that modify the mailbox, such as `move_email` or `delete_email`, are deliberately not executed automatically.
