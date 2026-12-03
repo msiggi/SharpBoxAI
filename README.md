@@ -21,9 +21,9 @@ SharpBoxAI implements the [Model Context Protocol (MCP)](https://modelcontextpro
 | `list_read_emails` | Lists read messages, newest first (count is limitable, default 20) |
 | `get_email` | Reads a message by its UID: headers, text content, attachment names |
 | `list_folders` | Lists all folders of the mailbox |
-| `move_email` | Moves a message to another folder |
-| `delete_email` | Moves a message to the trash (no permanent deletion) |
-| `mark_as_spam` | Moves a message to the spam/junk folder |
+| `move_email` | Moves one or more messages (list of UIDs) to another folder |
+| `delete_email` | Moves one or more messages (list of UIDs) to the trash (no permanent deletion) |
+| `mark_as_spam` | Moves one or more messages (list of UIDs) to the spam/junk folder |
 | `mark_as_read` / `mark_as_unread` | Sets or clears the seen flag |
 | `flag_email` / `unflag_email` | Sets or clears the flag (`\Flagged`) |
 
